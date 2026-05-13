@@ -3,7 +3,6 @@ import logging
 import time
 
 import networkx as nx
-from networkx.readwrite import json_graph
 
 from rag.graphrag.storage.base import GraphStorageBackend
 from rag.graphrag.utils import GraphChange, graph_node_to_chunk, graph_edge_to_chunk

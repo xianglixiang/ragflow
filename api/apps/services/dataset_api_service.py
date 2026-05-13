@@ -157,9 +157,8 @@ async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = F
 
         # Drop index for this dataset
         try:
-            import asyncio
             from rag.graphrag.utils import delete_graph
-            asyncio.get_event_loop().run_until_complete(delete_graph(kb.tenant_id, kb_id))
+            await delete_graph(kb.tenant_id, kb_id)
         except Exception as e:
             logging.warning(f"Failed to clean graph data for dataset {kb_id}: {e}")
 
@@ -475,7 +474,7 @@ def delete_knowledge_graph(dataset_id: str, tenant_id: str):
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
     import asyncio
     from rag.graphrag.utils import delete_graph
-    asyncio.get_event_loop().run_until_complete(delete_graph(kb.tenant_id, dataset_id))
+    asyncio.run(delete_graph(kb.tenant_id, dataset_id))
 
     return True, True
 
@@ -829,7 +828,7 @@ def delete_index(dataset_id: str, tenant_id: str, index_type: str):
     if index_type == "graph":
         import asyncio
         from rag.graphrag.utils import delete_graph
-        asyncio.get_event_loop().run_until_complete(delete_graph(kb.tenant_id, dataset_id))
+        asyncio.run(delete_graph(kb.tenant_id, dataset_id))
     elif index_type == "raptor":
         from rag.nlp import search
         settings.docStoreConn.delete({"raptor_kwd": ["raptor"]},

@@ -39,6 +39,9 @@ ErrorHandlerFn = Callable[[BaseException | None, str | None, dict | None], None]
 
 chat_limiter = asyncio.Semaphore(int(os.environ.get("MAX_CONCURRENT_CHATS", 10)))
 
+# Module-level graph storage singleton (Fix 2: set by factory at startup).
+_graph_storage = None
+
 
 @dataclasses.dataclass
 class GraphChange:
@@ -387,6 +390,8 @@ async def graph_edge_to_chunk(kb_id, embd_mdl, from_ent_name, to_ent_name, meta,
 
 
 async def does_graph_contains(tenant_id, kb_id, doc_id):
+    if _graph_storage is not None:
+        return await _graph_storage.does_graph_contains(tenant_id, kb_id, doc_id)
     # Get doc_ids of graph
     fields = ["source_id"]
     condition = {
@@ -416,7 +421,22 @@ async def get_graph_doc_ids(tenant_id, kb_id) -> list[str]:
     return doc_ids
 
 
+async def delete_graph(tenant_id: str, kb_id: str):
+    """Delete all graph data for a KB, routing through graph_storage if available."""
+    if _graph_storage is not None:
+        await _graph_storage.delete_graph(tenant_id, kb_id)
+        return
+    from rag.nlp import search
+    await thread_pool_exec(
+        settings.docStoreConn.delete,
+        {"knowledge_graph_kwd": ["graph", "subgraph", "entity", "relation", "community_report"]},
+        search.index_name(tenant_id), kb_id
+    )
+
+
 async def get_graph(tenant_id, kb_id, exclude_rebuild=None):
+    if _graph_storage is not None:
+        return await _graph_storage.get_graph(tenant_id, kb_id)
     conds = {"fields": ["content_with_weight", "removed_kwd", "source_id"], "size": 1, "knowledge_graph_kwd": ["graph"]}
     res = await settings.retriever.search(conds, search.index_name(tenant_id), [kb_id])
     if not res.total == 0:
@@ -436,6 +456,8 @@ async def get_graph(tenant_id, kb_id, exclude_rebuild=None):
 
 
 async def set_graph(tenant_id: str, kb_id: str, embd_mdl, graph: nx.Graph, change: GraphChange, callback):
+    if _graph_storage is not None:
+        return await _graph_storage.set_graph(tenant_id, kb_id, embd_mdl, graph, change, callback)
     global chat_limiter
     start = asyncio.get_running_loop().time()
 

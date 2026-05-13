@@ -33,6 +33,9 @@ from common.doc_store.doc_store_base import OrderByExpr
 
 
 class KGSearch(Dealer):
+    def __init__(self, dataStore, graph_storage=None):
+        super().__init__(dataStore)
+        self._graph_storage = graph_storage
     async def _chat(self, llm_bdl, system, history, gen_conf):
         response = get_llm_cache(llm_bdl.llm_name, system, history, gen_conf)
         if response:
@@ -68,7 +71,9 @@ class KGSearch(Dealer):
 
     def _ent_info_from_(self, es_res, sim_thr=0.3):
         res = {}
-        flds = ["content_with_weight", "_score", "entity_kwd", "rank_flt", "n_hop_with_weight"]
+        flds = ["content_with_weight", "_score", "entity_kwd", "rank_flt"]
+        if self._graph_storage is None:
+            flds.append("n_hop_with_weight")
         es_res = self.dataStore.get_fields(es_res, flds)
         for _, ent in es_res.items():
             for f in flds:
@@ -78,10 +83,13 @@ class KGSearch(Dealer):
                 continue
             if isinstance(ent["entity_kwd"], list):
                 ent["entity_kwd"] = ent["entity_kwd"][0]
+            n_hop_ents = []
+            if self._graph_storage is None:
+                n_hop_ents = json.loads(ent.get("n_hop_with_weight", "[]"))
             res[ent["entity_kwd"]] = {
                 "sim": get_float(ent.get("_score", 0)),
                 "pagerank": get_float(ent.get("rank_flt", 0)),
-                "n_hop_ents": json.loads(ent.get("n_hop_with_weight", "[]")),
+                "n_hop_ents": n_hop_ents,
                 "description": ent.get("content_with_weight", "{}")
             }
         return res
@@ -170,21 +178,45 @@ class KGSearch(Dealer):
         ents_from_types = self.get_relevant_ents_by_types(ty_kwds, filters, idxnms, kb_ids, 10000)
         rels_from_txt = self.get_relevant_relations_by_txt(qst, filters, idxnms, kb_ids, emb_mdl, rel_sim_threshold)
         nhop_pathes = defaultdict(dict)
-        for _, ent in ents_from_query.items():
-            nhops = ent.get("n_hop_ents", [])
-            if not isinstance(nhops, list):
-                logging.warning(f"Abnormal n_hop_ents: {nhops}")
-                continue
-            for nbr in nhops:
-                path = nbr["path"]
-                wts = nbr["weights"]
-                for i in range(len(path) - 1):
-                    f, t = path[i], path[i + 1]
-                    if (f, t) in nhop_pathes:
-                        nhop_pathes[(f, t)]["sim"] += ent["sim"] / (2 + i)
-                    else:
-                        nhop_pathes[(f, t)]["sim"] = ent["sim"] / (2 + i)
-                    nhop_pathes[(f, t)]["pagerank"] = wts[i]
+
+        # Use batch N-hop query via graph_storage when available (Fix 11)
+        if self._graph_storage is not None and ents_from_query:
+            ent_names = list(ents_from_query.keys())
+            kb_id = kb_ids[0] if kb_ids else ""
+            try:
+                nhop_batch = await self._graph_storage.get_n_hop_neighbors_batch(ent_names, kb_id)
+                for ent_name, nhops in nhop_batch.items():
+                    ent = ents_from_query.get(ent_name)
+                    if not ent or not isinstance(nhops, list):
+                        continue
+                    for nbr in nhops:
+                        path = nbr.get("path", [])
+                        wts = nbr.get("weights", [])
+                        for i in range(len(path) - 1):
+                            f, t = path[i], path[i + 1]
+                            if (f, t) in nhop_pathes:
+                                nhop_pathes[(f, t)]["sim"] += ent["sim"] / (2 + i)
+                            else:
+                                nhop_pathes[(f, t)]["sim"] = ent["sim"] / (2 + i)
+                            nhop_pathes[(f, t)]["pagerank"] = wts[i] if i < len(wts) else 0
+            except Exception as e:
+                logging.warning(f"Batch N-hop query failed: {e}")
+        else:
+            for _, ent in ents_from_query.items():
+                nhops = ent.get("n_hop_ents", [])
+                if not isinstance(nhops, list):
+                    logging.warning(f"Abnormal n_hop_ents: {nhops}")
+                    continue
+                for nbr in nhops:
+                    path = nbr["path"]
+                    wts = nbr["weights"]
+                    for i in range(len(path) - 1):
+                        f, t = path[i], path[i + 1]
+                        if (f, t) in nhop_pathes:
+                            nhop_pathes[(f, t)]["sim"] += ent["sim"] / (2 + i)
+                        else:
+                            nhop_pathes[(f, t)]["sim"] = ent["sim"] / (2 + i)
+                        nhop_pathes[(f, t)]["pagerank"] = wts[i]
 
         logging.info("Retrieved entities: {}".format(list(ents_from_query.keys())))
         logging.info("Retrieved relations: {}".format(list(rels_from_txt.keys())))
@@ -338,6 +370,6 @@ if __name__ == "__main__":
         embd_model_config = get_model_config_by_type_and_name(args.tenant_id, LLMType.EMBEDDING, kb.embd_id)
     embed_bdl = LLMBundle(args.tenant_id, embd_model_config)
 
-    kg = KGSearch(settings.docStoreConn)
+    kg = KGSearch(settings.docStoreConn, graph_storage=getattr(settings, 'graph_storage', None))
     print(asyncio.run(kg.retrieval({"question": args.question, "kb_ids": [kb_id]},
                     search.index_name(kb.tenant_id), [kb_id], embed_bdl, llm_bdl)))

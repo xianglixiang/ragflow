@@ -88,6 +88,7 @@ msgStoreConn = None
 
 retriever = None
 kg_retriever = None
+graph_storage = None
 
 # user registration switch
 REGISTER_ENABLED = 1
@@ -334,11 +335,17 @@ def init_settings():
     else:
         STORAGE_IMPL = storage_impl
 
-    global retriever, kg_retriever
+    global retriever, kg_retriever, graph_storage
     retriever = search.Dealer(docStoreConn)
     from rag.graphrag import search as kg_search
 
-    kg_retriever = kg_search.KGSearch(docStoreConn)
+    from rag.graphrag.storage import create_graph_storage
+    graph_storage = create_graph_storage()
+
+    kg_retriever = kg_search.KGSearch(docStoreConn, graph_storage=graph_storage)
+
+    import rag.graphrag.utils as _graph_utils
+    _graph_utils._graph_storage = graph_storage
 
     global SANDBOX_HOST
     if int(os.environ.get("SANDBOX_ENABLED", "0")):

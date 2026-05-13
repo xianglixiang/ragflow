@@ -159,6 +159,9 @@ dependencies = [
     "quart-schema==0.23.0",
 ]
 
+[project.optional-dependencies]
+neo4j = ["neo4j>=5.0.0"]
+
 [dependency-groups]
 test = [
     "hypothesis>=6.132.0",

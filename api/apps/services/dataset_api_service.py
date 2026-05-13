@@ -157,6 +157,13 @@ async def delete_datasets(tenant_id: str, ids: list = None, delete_all: bool = F
 
         # Drop index for this dataset
         try:
+            import asyncio
+            from rag.graphrag.utils import delete_graph
+            asyncio.get_event_loop().run_until_complete(delete_graph(kb.tenant_id, kb_id))
+        except Exception as e:
+            logging.warning(f"Failed to clean graph data for dataset {kb_id}: {e}")
+
+        try:
             from rag.nlp import search
             idxnm = search.index_name(kb.tenant_id)
             settings.docStoreConn.delete_idx(idxnm, kb_id)
@@ -466,9 +473,9 @@ def delete_knowledge_graph(dataset_id: str, tenant_id: str):
     if not KnowledgebaseService.accessible(dataset_id, tenant_id):
         return False, "No authorization."
     _, kb = KnowledgebaseService.get_by_id(dataset_id)
-    from rag.nlp import search
-    settings.docStoreConn.delete({"knowledge_graph_kwd": ["graph", "subgraph", "entity", "relation"]},
-                                 search.index_name(kb.tenant_id), dataset_id)
+    import asyncio
+    from rag.graphrag.utils import delete_graph
+    asyncio.get_event_loop().run_until_complete(delete_graph(kb.tenant_id, dataset_id))
 
     return True, True
 
@@ -820,9 +827,9 @@ def delete_index(dataset_id: str, tenant_id: str, index_type: str):
         TaskService.delete_by_id(task_id)
 
     if index_type == "graph":
-        from rag.nlp import search
-        settings.docStoreConn.delete({"knowledge_graph_kwd": ["graph", "subgraph", "entity", "relation"]},
-                                     search.index_name(kb.tenant_id), dataset_id)
+        import asyncio
+        from rag.graphrag.utils import delete_graph
+        asyncio.get_event_loop().run_until_complete(delete_graph(kb.tenant_id, dataset_id))
     elif index_type == "raptor":
         from rag.nlp import search
         settings.docStoreConn.delete({"raptor_kwd": ["raptor"]},
